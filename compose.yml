@@ -19,7 +19,19 @@ services:
 
     depends_on:
       - churn-api
+  grafana:
+    image: grafana/grafana:latest
+
+    ports: 
+      - "127.0.0.1:3000:3000"
+
+    volumes:
+      - grafana-data:/var/lib/grafana 
+    
+    depends_on:
+      - prometheus
 
 
 volumes:
   prometheus-data:
+  grafana-data:
