@@ -36,16 +36,20 @@ Logistic Regression đạt hiệu năng cross-validation trung bình tốt nhấ
 
 ### Lựa chọn threshold bằng out-of-fold predictions
 
-| Metric | Kết quả |
-|---|---:|
-| ROC-AUC | 0,8439 |
-| Average Precision | 0,6510 |
-| Threshold được chọn | **0,28** |
-| Precision tại 0,28 | 0,5290 |
-| Recall tại 0,28 | **0,7926** |
-| F1 tại 0,28 | **0,6345** |
+Threshold không còn được gán cứng. Mỗi lần train, lệnh training tự chọn threshold tối đa hóa F1 trên out-of-fold predictions (5-fold) của development set, rồi đánh giá model cuối cùng trên hold-out test set chưa từng được dùng. Kết quả của lần train hiện tại (`artifacts/metrics.json`):
 
-Ngưỡng mặc định `0.50` không được xem là một business rule cố định. Threshold cuối cùng `0.28` tối đa hóa F1 trên out-of-fold predictions của development set và giúp nhận diện được nhiều khách hàng có khả năng churn hơn. Trong môi trường production, threshold này cần được đánh giá lại dựa trên chi phí thực tế của chiến dịch giữ chân so với tổn thất khi bỏ sót khách hàng sắp rời đi.
+| Metric | OOF (dev, 5-fold) | Hold-out test |
+|---|---:|---:|
+| ROC-AUC | 0,8444 | 0,8438 |
+| Average Precision | 0,6536 | 0,6516 |
+| Precision tại threshold | 0,5548 | 0,5405 |
+| Recall tại threshold | 0,7411 | 0,7487 |
+| F1 tại threshold | 0,6346 | 0,6278 |
+| Threshold được chọn | **0,32** | |
+
+Notebook `07_cross_validation` từng chọn `0.28` trên một cách chia dữ liệu khác (`random_state=69`). Trên split mà model thực sự được train, đường F1 gần như phẳng trong khoảng 0,28–0,32 (F1 OOF 0,6345 so với 0,6346), nên `0.32` chỉ là giá trị đúng cho split đó chứ không phải một thay đổi về chất lượng.
+
+Ngưỡng mặc định `0.50` không được xem là một business rule cố định. Trong môi trường production, threshold này cần được đánh giá lại dựa trên chi phí thực tế của chiến dịch giữ chân so với tổn thất khi bỏ sót khách hàng sắp rời đi.
 
 > Các kết quả trên đo lường khả năng dự đoán và mối liên hệ trong bộ dữ liệu. Chúng không giải thích nguyên nhân khách hàng churn và không chứng minh quan hệ nhân quả.
 
@@ -61,7 +65,7 @@ flowchart LR
     F --> G[Giao diện web responsive]
 ```
 
-Preprocessor đã fit, estimator và threshold được lưu cùng nhau trong `artifacts/churn_model.joblib`. API chỉ load artifact một lần rồi tái sử dụng cho các request tiếp theo. Trình duyệt không thực hiện preprocessing, encoding, áp dụng threshold hay chạy inference.
+Preprocessor đã fit, estimator, threshold và metadata (model version, git SHA, hash của dữ liệu, metrics) được lưu cùng nhau trong `artifacts/churn_model.joblib`; bản metrics dạng đọc được nằm ở `artifacts/metrics.json`. API chỉ load artifact một lần rồi tái sử dụng cho các request tiếp theo. Trình duyệt không thực hiện preprocessing, encoding, áp dụng threshold hay chạy inference.
 
 ## Dữ liệu và preprocessing
 
@@ -109,8 +113,9 @@ Kết quả được trình bày như một ước lượng của mô hình, kh�
 
 ```text
 .
-├── artifacts/
-│   └── churn_model.joblib          # Pipeline đã fit và decision threshold
+├── artifacts/                      # Sinh ra khi train, không commit
+│   ├── churn_model.joblib          # Pipeline đã fit, threshold và metadata
+│   └── metrics.json                # Metrics OOF/test, data hash, model version
 ├── data/
 │   ├── raw/                        # Dữ liệu viễn thông ban đầu
 │   └── processed/                  # Dữ liệu đã làm sạch
@@ -130,7 +135,9 @@ Kết quả được trình bày như một ước lượng của mô hình, kh�
 │   ├── data/                       # Làm sạch và kiểm tra dữ liệu
 │   ├── features/                   # Định nghĩa preprocessing dùng chung
 │   └── model/                      # Training, pipeline và inference
-├── Dockerfile
+├── scripts/
+│   └── smoke_test.py               # Kiểm tra /health, /predict, /metrics của API đang chạy
+├── Dockerfile                      # Multi-stage: train trong lúc build rồi đóng gói API
 ├── main.py                         # Training entry point
 ├── pyproject.toml
 └── requirements.txt
@@ -162,7 +169,17 @@ python -m pip install -r requirements.txt
 python -m pip install -e .
 ```
 
-### 2. Khởi động ứng dụng
+### 2. Huấn luyện mô hình
+
+```bash
+python -m churn_prediction.model.train
+```
+
+Lệnh này chạy toàn bộ quy trình từ dữ liệu thô: `data/raw/telco-churn.csv` → làm sạch → validation → chia dev/test → chọn threshold bằng OOF → fit trên dev → đánh giá trên hold-out test → **quality gate** → lưu `artifacts/churn_model.joblib` và `artifacts/metrics.json`.
+
+Nếu validation thất bại hoặc ROC-AUC trên test thấp hơn ngưỡng (mặc định `0.80`, đổi bằng `--min-test-roc-auc`), lệnh thoát với mã khác 0 và **không ghi gì ra đĩa**, nên một model kém không bao giờ được đóng gói. `python main.py` là cách gọi tương đương.
+
+### 3. Khởi động ứng dụng
 
 ```bash
 python -m uvicorn churn_prediction.api.app:app --reload
@@ -176,24 +193,33 @@ Truy cập:
 
 Frontend và API dùng chung origin nên môi trường local không cần cấu hình CORS.
 
-### Huấn luyện lại mô hình
-
-Processed dataset đã có sẵn trong repository. Để tạo lại artifact bằng pipeline và threshold đã cấu hình:
-
-```bash
-python main.py
-```
-
-Lệnh trên lưu artifact đã fit vào `artifacts/churn_model.joblib`.
-
 ## Chạy bằng Docker
+
+Không cần train trước trên máy: Dockerfile multi-stage tự train model từ dữ liệu thô ngay trong lúc build (kèm validation và quality gate), rồi chỉ chép model đã train vào image chạy API. Build thất bại nếu model không đạt quality gate.
 
 ```bash
 docker build -t churn-prediction .
 docker run --rm -p 8000:8000 churn-prediction
 ```
 
-Sau đó truy cập [http://127.0.0.1:8000](http://127.0.0.1:8000).
+Hoặc chạy cả API, Prometheus và Grafana:
+
+```bash
+docker compose up --build
+```
+
+Sau đó truy cập [http://127.0.0.1:8000](http://127.0.0.1:8000). Kiểm tra nhanh API đang chạy với model thật:
+
+```bash
+python scripts/smoke_test.py --url http://localhost:8000
+```
+
+## CI
+
+Mỗi lần push hoặc mở pull request, GitHub Actions chạy hai job:
+
+1. **test**: chạy toàn bộ unit test bằng pytest.
+2. **docker**: build image từ một bản checkout sạch (việc build sẽ train model và áp quality gate), khởi động container, chạy `scripts/smoke_test.py` với model thật, rồi đăng `metrics.json` lên job summary.
 
 ## Sử dụng API
 
@@ -251,7 +277,7 @@ curl -X POST http://127.0.0.1:8000/predict \
 - Threshold hiện tại tối ưu F1. Một chương trình retention thực tế nên tối ưu expected business value dựa trên chi phí chiến dịch và tổn thất do churn.
 - API hiện chỉ hỗ trợ inference cho một khách hàng mỗi request, chưa có authentication, persistence, batch scoring hoặc monitoring.
 - Cần đánh giá fairness và probability calibration trước khi dùng prediction cho các quyết định tác động trực tiếp đến khách hàng.
-- Dự án hiện chưa có automated unit test, integration test và browser test.
+- Dự án đã có unit test và smoke test container trong CI, nhưng chưa có browser test cho frontend.
 
 ## Techstack sử dụng
 

@@ -9,4 +9,11 @@ TARGET_MAPPING = {
     "Yes": 1,
 }
 
-SELECTED_THRESHOLD = 0.28
+# Threshold selection: max F1 over out-of-fold predictions on the dev set
+# (same procedure as notebooks/07_cross_validation.ipynb).
+CV_FOLDS = 5
+CV_RANDOM_STATE = 99
+THRESHOLD_GRID = (0.10, 0.90, 0.01)
+
+# Training fails (non-zero exit, nothing saved) below this hold-out ROC-AUC.
+MIN_TEST_ROC_AUC = 0.80

@@ -86,6 +86,31 @@ def test_predict_rejects_extra_field():
 
     assert response.status_code == 422
 
+def test_predict_failure_returns_500_and_counts_error(
+    monkeypatch,
+):
+    def failing_predict_churn(df):
+        raise RuntimeError("model exploded")
+
+    monkeypatch.setattr(
+        app_module,
+        "predict_churn",
+        failing_predict_churn,
+    )
+    errors_before = app_module.PREDICTION_ERRORS._value.get()
+
+    response = TestClient(
+        app_module.app,
+        raise_server_exceptions=False,
+    ).post(
+        "/predict",
+        json=VALID_CUSTOMER,
+    )
+
+    assert response.status_code == 500
+    assert app_module.PREDICTION_ERRORS._value.get() == errors_before + 1
+
+
 def test_predict_passes_correct_dataframe(
     monkeypatch,
 ):

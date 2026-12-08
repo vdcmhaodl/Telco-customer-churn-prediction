@@ -1,7 +1,4 @@
-from churn_prediction.model.train import train_model
-
-def main() -> None:
-    train_model()
+from churn_prediction.model.train import main
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ def predict(
             probabilities, predictions = predict_churn(
                 customer_df
             )
-    except:
+    except Exception:
         PREDICTION_ERRORS.inc()
         raise
     

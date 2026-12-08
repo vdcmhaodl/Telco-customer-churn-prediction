@@ -15,7 +15,11 @@ notebooks/
 .coverage
 htmlcov/
 
-data/
+# Only data/raw is needed: the image trains its own model from it.
+data/processed/
+
+# Never ship a locally trained model; the image builds its own.
+artifacts/
 
 build/
 dist/

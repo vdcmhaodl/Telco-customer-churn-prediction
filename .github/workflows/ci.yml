@@ -29,3 +29,40 @@ jobs:
 
       - name: Run tests
         run: python -m pytest -v
+
+  # Builds the image from a clean checkout: the build trains the model from
+  # raw data and fails if validation or the ROC-AUC quality gate fails. The
+  # container is then smoke-tested with that real model.
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build image (trains model + quality gate)
+        run: |
+          docker build \
+            --build-arg GIT_SHA=${{ github.sha }} \
+            -t churn-api:ci \
+            .
+
+      - name: Start container
+        run: docker run -d --name churn-api -p 8000:8000 churn-api:ci
+
+      - name: Smoke test
+        run: python3 scripts/smoke_test.py --url http://localhost:8000 --timeout 60
+
+      - name: Publish model metrics
+        run: |
+          {
+            echo "## Model metrics"
+            echo '```json'
+            docker exec churn-api cat artifacts/metrics.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Container logs
+        if: failure()
+        run: docker logs churn-api || true
